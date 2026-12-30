@@ -105,7 +105,13 @@ final class Online {
                 "--socket-timeout", "10", "--retries", "1", "--extractor-retries", "1",
                 "--no-js-runtimes"));
         if (javascript) Collections.addAll(cmd,"--js-runtimes","quickjs:"+bin+"/libqjs.so");
-        Collections.addAll(cmd, args);
+        if(args.length==2 && args[0].equals("search-sets")){
+            ByteArrayOutputStream script=new ByteArrayOutputStream();
+            try(InputStream in=c.getAssets().open("search_sets.py")){copy(in,script,65536);}
+            cmd.subList(3,cmd.size()).clear();
+            Collections.addAll(cmd,"-c",script.toString("UTF-8"),ExtractorFiles.entryPoint(root).getPath(),
+                    new File(c.getCacheDir(),"yt-dlp").getPath(),args[1]);
+        }else Collections.addAll(cmd, args);
         ProcessBuilder pb = new ProcessBuilder(cmd).directory(root).redirectErrorStream(true);
         Map<String,String> env = pb.environment();
         env.put("HOME", root.toString());
@@ -166,6 +172,25 @@ final class Online {
         Uri u=Uri.parse(query);
         return supported(u)&&(u.getHost().endsWith("youtube.com")?
                 u.getQueryParameter("list")!=null:u.getPath()!=null&&u.getPath().contains("/sets/"));
+    }
+
+    List<Track> searchLists(Context c,String term,boolean youtube)throws Exception{
+        String output=youtube?run(c,"--flat-playlist","--playlist-end","12","--dump-json","--",
+                "https://www.youtube.com/results?search_query="+Uri.encode(term)+"&sp=EgIQAw%3D%3D")
+                :run(c,"search-sets",term);
+        Map<String,Track> hits=new LinkedHashMap<>();
+        for(String line:output.split("\n")){
+            if(!line.startsWith("{"))continue;
+            JSONObject item=new JSONObject(line);
+            String url=item.optString("url","");
+            if(!playlist(url))url=item.optString("webpage_url","");
+            if(!playlist(url))continue;
+            Track list=new Track(Uri.parse(url),item.optString("title",term));
+            list.album=youtube?"YouTube":"SoundCloud";
+            list.artist=item.isNull("uploader")?"":item.optString("uploader");
+            hits.put(url,list);
+        }
+        return new ArrayList<>(hits.values());
     }
 
     List<Track> search(Context c, String query, boolean youtube) throws Exception {

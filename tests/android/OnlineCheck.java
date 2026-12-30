@@ -43,6 +43,10 @@ public final class OnlineCheck extends Instrumentation {
                 String source=youtube?"YouTube":"SoundCloud";
                 try {
                     Object job=ctor.newInstance();
+                    List<?> lists=(List<?>)method(cls,"searchLists",Context.class,String.class,boolean.class)
+                            .invoke(job,c,"piano",youtube);
+                    if(lists.isEmpty())throw new IOException("No playlists");
+                    report("PASS "+source+" playlists "+lists.size());
                     List<?> hits=(List<?>)method(cls,"search",Context.class,String.class,boolean.class)
                             .invoke(job,c,"public domain classical",youtube);
                     if(hits.isEmpty())throw new IOException("No results");

@@ -34,6 +34,7 @@ public final class MainActivity extends Activity {
     private int page, theme, settingsReturn;
     private ArtworkPalette palette = ArtworkPalette.veyr();
     private String query = "";
+    private String importedTitle="";
     private boolean youtube = true;
     private Typeface displayFont;
     private int primaryFill, secondaryFill, primaryInk, secondaryInk;
@@ -119,6 +120,8 @@ public final class MainActivity extends Activity {
             playerReturn=state.getInt("playerReturn",HOME);
             query=state.getString("query","");
             listSort=state.getInt("listSort");
+            searchKind=state.getInt("searchKind",0);
+            importedTitle=state.getString("importedTitle","");
             listQuery=state.getString("listQuery","");
             listsReturn=state.getInt("listsReturn");
             listName=state.getString("listName","");
@@ -140,6 +143,8 @@ public final class MainActivity extends Activity {
         state.putInt("playerReturn",playerReturn);
         state.putString("query",query);
         state.putInt("listSort",listSort);
+        state.putInt("searchKind",searchKind);
+        state.putString("importedTitle",importedTitle);
         state.putString("listQuery",listQuery);
         state.putInt("listsReturn",listsReturn);
         state.putString("listName",listName);
@@ -212,7 +217,7 @@ public final class MainActivity extends Activity {
             else line(line,thumbnail(match,10),36,36,8);
             weight(line,single(term,14,palette.text,true));
             line(line,new Icon("close",I18n.text("Забыть запрос","Forget search"),palette.muted,Color.TRANSPARENT,17,v->{remember(term,true);refreshRows();}),44,44,0);
-            line.setOnClickListener(v->{query=term;render();lookup(youtube);});
+            line.setOnClickListener(v->{importedTitle="";query=term;render();lookup(youtube);});
             add(rows,line,3);
         }
     }
@@ -222,7 +227,7 @@ public final class MainActivity extends Activity {
         clearResults();
         remember(term,false);
         boolean collection=Online.playlist(term);
-        searchKind=0;
+        boolean findLists=searchKind==2&&!collection;
         status=I18n.text("Поиск…","Search…");refreshRows();
         List<Track> yt=new ArrayList<>(),sc=new ArrayList<>();
         List<String> errors=new ArrayList<>();
@@ -236,7 +241,7 @@ public final class MainActivity extends Activity {
             searches.execute(()->{
                 List<Track> found=new ArrayList<>();
                 String problem=null;
-                try{found.addAll(job.search(context,term,useYT));}
+                try{found.addAll(findLists?job.searchLists(context,term,useYT):job.search(context,term,useYT));}
                 catch(Exception ex){problem=source+" · "+OnlineError.describe(ex);}
                 String error=problem;
                 handler.post(()->{
@@ -249,7 +254,7 @@ public final class MainActivity extends Activity {
                         if(j<sc.size())merged.add(sc.get(j));
                     }
                     results=merged;
-                    if(!collection)for(int j=0;j<Math.min(combined?1:2,found.size());j++)audio.anticipate(found.get(j));
+                    if(!collection&&!findLists)for(int j=0;j<Math.min(combined?1:2,found.size());j++)audio.anticipate(found.get(j));
                     status=(--remaining[0]>0?I18n.text("Ищу дальше · ","Searching for more · "):collection?I18n.text("Плейлист · ","Playlist · "):I18n.text("Нашлось · ","Found · "))+merged.size();
                     if(!errors.isEmpty())status+="\n"+TextUtils.join("\n",errors);
                     refreshRows();
@@ -259,16 +264,23 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void resultFilters(){
+    private void resultFilters(LinearLayout parent){
         LinearLayout tabs=row();
         String[] types={I18n.text("Треки","Tracks"),I18n.text("Исполнители","Artists"),I18n.text("Плейлисты","Playlists")};
         for(int i=0;i<types.length;i++){
             int type=i;
-            TextView tab=action(types[i],type==searchKind,v->{searchKind=type;refreshRows();reveal(rows);});
+            TextView tab=action(types[i],type==searchKind,v->{
+                if(type==searchKind)return;
+                boolean reload=type==2||searchKind==2;
+                searchKind=type;
+                if(reload)clearResults();
+                render();
+                if(reload&&!query.trim().isEmpty()&&!Online.playlist(query.trim()))lookup(youtube);
+            });
             tab.setTextSize(13);tab.setPadding(0,0,0,0);weight(tabs,tab);
             if(i<2)line(tabs,new View(this),3,1,0);
         }
-        add(rows,tabs,10);
+        add(parent,tabs,10);
     }
 
     private boolean groupedResults(List<Track> tracks){
@@ -300,7 +312,22 @@ public final class MainActivity extends Activity {
                 if(!key.toLowerCase(Locale.ROOT).contains(query.trim().toLowerCase(Locale.ROOT)))continue;
                 add(rows,action(key,false,v->showList(CUSTOM,key)),6);matches++;
             }
-            if(matches==0)add(rows,label(I18n.text("В медиатеке нет совпадений. Для импорта вставь ссылку на плейлист YouTube или SoundCloud.","No matches in your library. Paste a YouTube or SoundCloud playlist link to import it."),14,palette.muted,false),8);
+            if(!status.isEmpty())for(Track list:tracks){
+                LinearLayout item=row();
+                item.setBackground(ripple(palette.surface,22));
+                item.setPadding(dp(12),dp(10),dp(12),dp(10));
+                line(item,new Icon("playlist",list.album,palette.accent,tonal(),22,null),44,44,10);
+                LinearLayout info=column();
+                add(info,label(list.title,16,palette.text,true),4);
+                add(info,single(list.album+(list.artist.isEmpty()?"":" · "+list.artist),13,palette.muted,false),0);
+                weight(item,info);
+                item.setOnClickListener(v->{
+                    clearResults();query=list.uri.toString();importedTitle=list.title;
+                    render();lookup(youtube);
+                });
+                add(rows,item,6);
+            }
+            if(matches==0&&status.isEmpty())add(rows,label(I18n.text("Введи название и нажми «Найти» для поиска онлайн.","Enter a name and tap Search to look online."),14,palette.muted,false),8);
         }
         return true;
     }
@@ -313,7 +340,7 @@ public final class MainActivity extends Activity {
             audio.saveLibrary();
         }
         if(playNow){
-            clearResults();query="";onlyFavorites=false;
+            clearResults();searchKind=0;query="";onlyFavorites=false;
             audio.select(pos);navigate(0);
         } else {
             Toast.makeText(this,I18n.text("Трек в очереди","Track in queue"),Toast.LENGTH_SHORT).show();
@@ -1419,7 +1446,7 @@ public final class MainActivity extends Activity {
         filter.setTypeface(regularFont);
         filter.setTextColor(palette.text);
         filter.setHintTextColor(palette.muted);
-        filter.setHint(I18n.text("Трек или ссылка на плейлист","Track or playlist link"));
+        filter.setHint(searchKind==2?I18n.text("Название или ссылка на плейлист","Playlist name or link"):I18n.text("Трек или ссылка на плейлист","Track or playlist link"));
         filter.setText(query);
         filter.setBackgroundColor(Color.TRANSPARENT);
         filter.setPadding(0,dp(12),0,dp(12));
@@ -1472,7 +1499,7 @@ public final class MainActivity extends Activity {
         filter.addTextChangedListener(new TextWatcher(){
             public void beforeTextChanged(CharSequence s,int start,int count,int after){}
             public void onTextChanged(CharSequence s,int start,int before,int count){
-                clearResults();searchKind=0;query=s.toString();sync.run();refreshRows();
+                clearResults();importedTitle="";query=s.toString();sync.run();refreshRows();
             }
             public void afterTextChanged(Editable e){}
         });
@@ -1488,6 +1515,7 @@ public final class MainActivity extends Activity {
             add(form,find,0);
         }
         add(parent,form,12);
+        resultFilters(parent);
         parent.setFocusableInTouchMode(true);
         parent.requestFocus();
     }
@@ -1496,8 +1524,8 @@ public final class MainActivity extends Activity {
         if(query.isEmpty())audio.anticipateQueue();
         buildSearch(content);
         LinearLayout tabs=row();
-        TextView all=action(I18n.text("Очередь","Queue"),!onlyFavorites,v->{clearResults();query="";onlyFavorites=false;render();});
-        TextView likes=action(I18n.text("Избранное","Favorites"),onlyFavorites,v->{clearResults();query="";onlyFavorites=true;render();});
+        TextView all=action(I18n.text("Очередь","Queue"),!onlyFavorites,v->{clearResults();searchKind=0;query="";onlyFavorites=false;render();});
+        TextView likes=action(I18n.text("Избранное","Favorites"),onlyFavorites,v->{clearResults();searchKind=0;query="";onlyFavorites=true;render();});
         LinearLayout.LayoutParams a=new LinearLayout.LayoutParams(0,-2,1);a.setMarginEnd(dp(4));tabs.addView(all,a);weight(tabs,likes);add(content,tabs,12);
         LinearLayout shortcuts=row();
         weight(shortcuts,action(I18n.text("Плейлисты","Playlists"),false,v->openLists()));
@@ -1513,7 +1541,7 @@ public final class MainActivity extends Activity {
     private void refreshRows() {
         if(rows==null||count==null) return;
         rows.removeAllViews(); int matches=0;
-        boolean idle=page==0 && status.isEmpty() && (query.trim().isEmpty() || audio.queue.isEmpty());
+        boolean idle=searchKind!=2 && page==0 && status.isEmpty() && (query.trim().isEmpty() || audio.queue.isEmpty());
         count.setVisibility(idle?View.GONE:View.VISIBLE);
         if(idle)return;
         if(!status.isEmpty()){
@@ -1526,15 +1554,18 @@ public final class MainActivity extends Activity {
             }
             if(!results.isEmpty()&&Online.playlist(query.trim()))
                 add(rows,action(I18n.text("Скачать плейлист · ","Download playlist · ")+results.size(),true,v->downloadPlaylist()),8);
-            if(!Online.playlist(query.trim())){resultFilters();if(groupedResults(results))return;}
+            if(!Online.playlist(query.trim())&&groupedResults(results))return;
             for(Track track:results)add(rows,resultRow(track,-1,false),6);
             return;
+        }
+        if(searchKind==2){
+            count.setText(I18n.text("Мои плейлисты","My playlists"));
+            groupedResults(Collections.emptyList());return;
         }
         if(page==0 && audio.queue.isEmpty()){count.setText("");return;}
         if(page==1&&query.isEmpty()&&!onlyFavorites)historyRows();
         String needle=query.trim().toLowerCase(Locale.ROOT);
         if(page==1&&!needle.isEmpty()){
-            resultFilters();
             List<Track> found=new ArrayList<>();
             for(Track t:audio.queue)if((t.title+" "+t.artist).toLowerCase(Locale.ROOT).contains(needle))found.add(t);
             if(groupedResults(found)){count.setText(I18n.text("Медиатека","Library"));return;}
@@ -1605,14 +1636,14 @@ public final class MainActivity extends Activity {
             selected.put(track,track.uri);
         }
         if(selected.isEmpty()){toast(I18n.text("Очередь заполнена","Queue is full"));return;}
-        String key=results.get(0).album+" · "+results.get(0).title;
+        String key=!importedTitle.isEmpty()?importedTitle:results.get(0).album+" · "+results.get(0).title;
         String base=key;
         for(int i=2;offlineLists().contains(key)&&!ids.toString().equals(offlineLists().getString(key,""));i++)
             key=base+" ("+i+")";
         offlineLists().edit().putString(key,ids.toString()).apply();
         audio.saveLibrary();
         audio.cacheTracks(selected,false);
-        clearResults();query="";onlyFavorites=false;
+        clearResults();searchKind=0;query="";onlyFavorites=false;
         listsReturn=1;showList(CUSTOM,key);
     }
 
@@ -1722,6 +1753,9 @@ public final class MainActivity extends Activity {
         listsBody.removeAllViews();
         if(page==DETAIL){buildDetail();return;}
         add(listsBody,heading(I18n.text("Плейлисты","Playlists")),18);
+        add(listsBody,action(I18n.text("Найти плейлист","Find a playlist"),false,v->{
+            clearResults();query="";importedTitle="";searchKind=2;onlyFavorites=false;navigate(1);
+        }),12);
         LinearLayout smart=row();
         weight(smart,collection(SAVED,I18n.text("Скачанные","Downloads"),"done",primaryFill,primaryInk));
         line(smart,new View(this),8,1,0);
@@ -1758,9 +1792,7 @@ public final class MainActivity extends Activity {
             tactile(tile);tile.setOnClickListener(v->showList(CUSTOM,key));
             add(listsBody,tile,8);
         }
-        add(listsBody,action(I18n.text("Найти по ссылке","Search by link"),false,v->{
-            clearResults();query="";onlyFavorites=false;navigate(1);
-        }),8);
+
     }
 
     private LinearLayout collection(String kind,String name,String glyph,int fill,int ink){
@@ -2173,7 +2205,7 @@ public final class MainActivity extends Activity {
     }
 
     private void importFiles(Intent data) {
-        clearResults();query="";onlyFavorites=false;
+        clearResults();searchKind=0;query="";onlyFavorites=false;
         audio.addTrack(data.getData(),data.getFlags());
         ClipData clips=data.getClipData();
         if(clips!=null)for(int i=0;i<clips.getItemCount()&&audio.queue.size()<MAX_TRACKS;i++)audio.addTrack(clips.getItemAt(i).getUri(),data.getFlags());

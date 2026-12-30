@@ -182,6 +182,15 @@ public final class PlaybackService extends Service {
         volumeLevel = Math.max(0f,Math.min(1f,getSharedPreferences("MainActivity",MODE_PRIVATE).getFloat("volume",1f)));
         restoreLibrary();
         for(Track item:queue){
+            if(soundCloud(item)&&offline(item))copies.execute(()->{
+                try{
+                    long ms=OfflineAudio.normalize(cached(item.uri));
+                    if(ms>0)handler.post(()->{
+                        if(destroyed||!queue.contains(item)||!offline(item))return;
+                        item.duration=ms;saveLibrary();refreshPlayer();
+                    });
+                }catch(Exception e){android.util.Log.w("Veyr","Offline audio repair failed",e);}
+            });
             if(item!=lastPlayed && Online.supported(item.uri) && offline(item)
                     && !Covers.offlineArt(this,item.uri).exists())
                 copies.execute(()->{if(offline(item))offlineArtwork(item,new Details());});
@@ -348,6 +357,10 @@ public final class PlaybackService extends Service {
         return true;
     }
 
+    private static boolean soundCloud(Track t){
+        return Online.supported(t.uri)&&t.uri.getHost().endsWith("soundcloud.com");
+    }
+
     boolean offline(Track track){return cached(track.uri).isFile();}
     private final ExecutorService copies=Executors.newSingleThreadExecutor();
     boolean copying;
@@ -392,6 +405,7 @@ public final class PlaybackService extends Service {
                                 out.write(buf,0,n);
                             }
                         }
+                        if(soundCloud(entry.getKey()))OfflineAudio.normalize(temp);
                         try(MediaMetadataRetrieverCompat r=new MediaMetadataRetrieverCompat()){
                             r.value.setDataSource(temp.getPath());
                             if(!"yes".equals(r.value.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO)))continue;
@@ -400,11 +414,13 @@ public final class PlaybackService extends Service {
                     }
                     done++;
                     Track track=entry.getKey();
+                    long savedDuration=soundCloud(track)?readDetails(Uri.fromFile(file),false).duration:0;
                     Details art=new Details();
                     if(Online.supported(track.uri))offlineArtwork(track,art);
                     handler.post(()->{
                         if(!queue.contains(track))removeOffline(track);
                         else {
+                            if(savedDuration>0)track.duration=savedDuration;
                             track.persisted=true;saveLibrary();
                             if(art.art!=null&&artwork==null&&index>=0&&queue.get(index)==track){
                                 artwork=art.art;artPalette=art.palette;refreshPlayer();
@@ -752,7 +768,9 @@ public final class PlaybackService extends Service {
             timing("prepared");
             prepared=true;
             p.setVolume(volumeLevel,volumeLevel);
-            track.duration=fragments!=null?fragments.duration:p.getDuration();
+            long measured=fragments!=null?fragments.duration:p.getDuration();
+            if(measured>0 && !(soundCloud(track)&&offline(track)&&measured+1000<track.duration))
+                track.duration=measured;
             if(slice!=null)seekGuardUntil=SystemClock.elapsedRealtime()+Math.max(0,slice.duration-slice.startMs-900);
             if(resume)startWithFocus();
             if(playing()){
@@ -822,13 +840,23 @@ public final class PlaybackService extends Service {
             return;
         }
         artworkJob = metadata.submit(()->{
+            if(soundCloud(track)){
+                try{OfflineAudio.normalize(cached(track.uri));}
+                catch(Exception e){android.util.Log.w("Veyr","Offline audio repair failed",e);}
+                handler.post(()->{
+                    if(destroyed||player!=fresh)return;
+                    try{fresh.setDataSource(this,source);fresh.prepareAsync();}catch(Exception e){fail();}
+                });
+            }
             Details d=readDetails(source,true);
             if(d.art==null&&Online.supported(track.uri))offlineArtwork(track,d);
             handler.post(()->{
                 if(destroyed||serial!=revision||index<0||queue.get(index)!=track)return;
+                if(soundCloud(track)&&d.duration+1000<track.duration)d.duration=0;
                 applyDetails(track,d);artwork=d.art;artPalette=d.palette;saveLibrary();refreshPlayer();
             });
         });
+        if(soundCloud(track))return;
         try{fresh.setDataSource(this,source);fresh.prepareAsync();}catch(Exception e){fail();}
     }
 

@@ -118,6 +118,7 @@ public final class MainActivity extends Activity {
         if(state!=null){
             page=Math.max(0,Math.min(HOME,state.getInt("page")));
             playerReturn=state.getInt("playerReturn",HOME);
+            if(playerReturn==2||playerReturn==0)playerReturn=HOME;
             query=state.getString("query","");
             listSort=state.getInt("listSort");
             searchKind=state.getInt("searchKind",0);
@@ -481,7 +482,7 @@ public final class MainActivity extends Activity {
             line(tools,close,48,44,8);
         }
         if(page==0&&audio.index>=0){
-            line(tools,new Icon("down",I18n.text("Свернуть плеер","Minimize player"),palette.accent,tonal(),23,v->navigate(playerReturn)),46,44,4);
+            line(tools,new Icon("down",I18n.text("Свернуть плеер","Minimize player"),palette.accent,tonal(),23,v->navigate(HOME)),46,44,4);
             line(tools,new Icon("queue",I18n.text("Очередь воспроизведения","Play queue"),palette.accent,tonal(),23,v->showQueue()),46,44,0);
         }
         if(page==HOME)line(tools,label("Veyr",23,palette.accent,true),-2,44,0);
@@ -603,7 +604,7 @@ public final class MainActivity extends Activity {
         if(page==destination)return;
         int previousPage=page;
         boolean expanding=destination==0, folding=page==0&&!expanding;
-        if(expanding)playerReturn=page;
+        if(expanding&&page!=2)playerReturn=page;
         View source=expanding?miniCover:cookieArt;
         RectF from=PlayerMotion.bounds(source);
         float angle=cookieArt==null?0:(float)cookieArt.spin;
@@ -1262,7 +1263,7 @@ public final class MainActivity extends Activity {
                         PlayerMotion.settle(view);return true;
                     case MotionEvent.ACTION_UP:
                         if(axis==2&&mini&&dy<-dp(38)){navigate(0);return true;}
-                        if(axis==2&&!mini&&dy>dp(60)){navigate(playerReturn);return true;}
+                        if(axis==2&&!mini&&dy>dp(60)){navigate(HOME);return true;}
                         PlayerMotion.settle(view);
                         if(axis==1&&Math.abs(dx)>dp(58)){
                             if(dx<0)audio.advance(false);else audio.previousTrack();

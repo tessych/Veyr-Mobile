@@ -68,6 +68,27 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: Veyr-Android-debug.apk-build
+      - name: Sign release with the established Android identity
+        env:
+          VEYR_SIGNING_KEY: ${{ secrets.VEYR_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          apk=Veyr-Android-debug.apk
+          sha256sum -c "$apk.sha256"
+          signer="$ANDROID_HOME/build-tools/36.1.0/apksigner"
+          if [[ ! -x "$signer" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.1.0"
+          fi
+          key=$(mktemp "$RUNNER_TEMP/veyr.XXXXXXXX")
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "${VEYR_SIGNING_KEY:?Missing release key}" | base64 -d > "$key"
+          unset VEYR_SIGNING_KEY
+          "$signer" sign --ks "$key" --ks-key-alias androiddebugkey --ks-pass pass:android --key-pass pass:android --out signed.apk "$apk"
+          "$signer" verify --print-certs signed.apk > certs.txt
+          grep -Fx 'Signer #1 certificate SHA-256 digest: 9df99b8861454b37060a18819ddf67db286e1ddd264b5eb080d601a058199fb6' certs.txt
+          mv signed.apk "$apk"
+          sha256sum "$apk" > "$apk.sha256"
       - name: Publish APK and checksum
         env:
           GH_TOKEN: ${{ github.token }}
@@ -83,7 +104,7 @@ jobs:
             fi
             gh release create "$tag" Veyr-Android-debug.apk Veyr-Android-debug.apk.sha256 \
               --target "$GITHUB_SHA" --latest="$latest" --title "Veyr Mobile · Build $GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT" \
-              --notes "Android debug APK from main ($GITHUB_SHA). Signed with a temporary CI key. Keep your existing installation if you need its local data."
+              --notes "Android APK from main ($GITHUB_SHA). Signed with the persistent Veyr key. Earlier temporary CI signatures are incompatible. Do not uninstall if you need your local data."
           else
             gh release create "$GITHUB_REF_NAME" Veyr-Android-debug.apk Veyr-Android-debug.apk.sha256 --verify-tag --generate-notes
           fi
